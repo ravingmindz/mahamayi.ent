@@ -1684,35 +1684,130 @@
     };
     window.cloudSignOut = async () => { if (auth) { await signOut(auth); showToast('Signed out', 'info'); } };
 
+      <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc, enableIndexedDbPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
     const firebaseConfig = {
-  apiKey: "AIzaSyBkUjPTfmDNXaEzvCyhM0i4Or76TlRbLP4",
-  authDomain: "maa-mahamayi-pos.firebaseapp.com",
-  projectId: "maa-mahamayi-pos",
-  storageBucket: "maa-mahamayi-pos.firebasestorage.app",
-  messagingSenderId: "283617610708",
-  appId: "1:283617610708:web:73df073d1cef2a96d1a441"
-};
-    
-    try {
-  const cfg = (typeof __firebase_config !== 'undefined' && __firebase_config)
-    ? (typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config)
-    : firebaseConfig;
-  const app = initializeApp(cfg);
-  auth = getAuth(app);
-  db = getFirestore(app);
-  enableIndexedDbPersistence(db).catch(() => {});
-  onAuthStateChanged(auth, (user) => {
-    currentUser = user;
-    if (user) pullAndMergeFromCloud();
-    else updateSyncStatusUI('local', 'Local');
-  });
-} catch (e) {
-  console.error('Firebase init failed:', e);
-  updateSyncStatusUI('local', 'Local');
+      apiKey: "AIzaSyBkUjPTfmDNXaEzvCyhM0i4Or76TlRbLP4",
+      authDomain: "maa-mahamayi-pos.firebaseapp.com",
+      projectId: "maa-mahamayi-pos",
+      storageBucket: "maa-mahamayi-pos.firebasestorage.app",
+      messagingSenderId: "283617610708",
+      appId: "1:283617610708:web:73df073d1cef2a96d1a441"
+    };
+
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'mme-bizledger-qr';
+    let auth = null, db = null, currentUser = null;
+
+    function mergeById(localArr = [], remoteArr = []) {
+      const map = new Map();
+      [...remoteArr, ...localArr].forEach((item) => {
+        if (!item || !item.id) return;
+        const prev = map.get(item.id);
+        if (!prev || String(item.updatedAt || item.ts || '') >= String(prev.updatedAt || prev.ts || '')) {
+          map.set(item.id, item);
+        }
+      });
+      return Array.from(map.values());
     }
+
+    async function pushToCloud() {
+      if (!db || !currentUser) return;
+      try {
+        updateSyncStatusUI('syncing', 'Syncing', currentUser.email);
+        const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'bizledger', 'main');
+        await setDoc(ref, { ...state, bizSettings, updatedAt: new Date().toISOString(), lastDeviceId: deviceId }, { merge: true });
+        updateSyncStatusUI('synced', 'Synced', currentUser.email);
+      } catch (e) {
+        updateSyncStatusUI('offline', 'Offline', currentUser.email);
+      }
+    }
+
+    async function pullAndMergeFromCloud() {
+      if (!db || !currentUser) return;
+      updateSyncStatusUI('syncing', 'Syncing', currentUser.email);
+      try {
+        const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'bizledger', 'main');
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const remote = snap.data();
+          state = {
+            products: mergeById(state.products, remote.products),
+            invLedger: mergeById(state.invLedger, remote.invLedger),
+            salesLedger: mergeById(state.salesLedger, remote.salesLedger),
+            credits: mergeById(state.credits, remote.credits)
+          };
+          if (remote.bizSettings && remote.bizSettings.name) {
+            bizSettings = { ...bizSettings, ...remote.bizSettings };
+          }
+          try {
+            localStorage.setItem(STATE_KEY, JSON.stringify(state));
+            localStorage.setItem(BIZ_KEY, JSON.stringify(bizSettings));
+          } catch (e) {}
+          applyLanguage();
+          renderAll();
+        }
+        await pushToCloud();
+        updateSyncStatusUI('synced', 'Synced', currentUser.email);
+      } catch (e) {
+        updateSyncStatusUI('offline', 'Offline', currentUser.email);
+      }
+    }
+
+    window.triggerCloudPush = () => { if (currentUser && db) pushToCloud(); };
+    window.cloudSyncNow = () => pullAndMergeFromCloud();
+    window.cloudSignIn = async () => {
+      if (!auth) return showToast('Firebase not configured (Local Only)', 'info');
+      const email = document.getElementById('auth-email').value.trim();
+      const pass = document.getElementById('auth-password').value;
+      if (!email || pass.length < 6) return showToast('Enter email & 6+ char password', 'error');
+      try {
+        await signInWithEmailAndPassword(auth, email, pass);
+        showToast('Signed in', 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    };
+    window.cloudSignUp = async () => {
+      if (!auth) return showToast('Firebase not configured (Local Only)', 'info');
+      const email = document.getElementById('auth-email').value.trim();
+      const pass = document.getElementById('auth-password').value;
+      if (!email || pass.length < 6) return showToast('Enter email & 6+ char password', 'error');
+      try {
+        await createUserWithEmailAndPassword(auth, email, pass);
+        showToast('Registered', 'success');
+      } catch (e) {
+        showToast(e.message, 'error');
+      }
+    };
+    window.cloudSignOut = async () => {
+      if (auth) {
+        await signOut(auth);
+        showToast('Signed out', 'info');
+      }
+    };
+
+    try {
+      let cfg = firebaseConfig;
+      if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+        cfg = typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
+      }
+      const app = initializeApp(cfg);
+      auth = getAuth(app);
+      db = getFirestore(app);
+      enableIndexedDbPersistence(db).catch(() => {});
+      onAuthStateChanged(auth, (user) => {
+        currentUser = user;
+        if (user) pullAndMergeFromCloud();
+        else updateSyncStatusUI('local', 'Local');
+      });
     } catch (e) {
+      console.error('Firebase init failed:', e);
       updateSyncStatusUI('local', 'Local');
     }
   </script>
+
 </body>
 </html>
