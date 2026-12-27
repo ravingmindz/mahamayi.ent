@@ -1694,20 +1694,22 @@
 };
     
     try {
-      if (typeof __firebase_config !== 'undefined' && __firebase_config) {
-        const cfg = JSON.parse(__firebase_config);
-        const app = initializeApp(cfg);
-        auth = getAuth(app);
-        db = getFirestore(app);
-        enableIndexedDbPersistence(db).catch(() => {});
-        onAuthStateChanged(auth, (user) => {
-          currentUser = user;
-          if (user) pullAndMergeFromCloud();
-          else updateSyncStatusUI('local', 'Local');
-        });
-      } else {
-        updateSyncStatusUI('local', 'Local');
-      }
+  const cfg = (typeof __firebase_config !== 'undefined' && __firebase_config)
+    ? (typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config)
+    : firebaseConfig;
+  const app = initializeApp(cfg);
+  auth = getAuth(app);
+  db = getFirestore(app);
+  enableIndexedDbPersistence(db).catch(() => {});
+  onAuthStateChanged(auth, (user) => {
+    currentUser = user;
+    if (user) pullAndMergeFromCloud();
+    else updateSyncStatusUI('local', 'Local');
+  });
+} catch (e) {
+  console.error('Firebase init failed:', e);
+  updateSyncStatusUI('local', 'Local');
+    }
     } catch (e) {
       updateSyncStatusUI('local', 'Local');
     }
